@@ -55,11 +55,10 @@ try {
         }
         Write-Output "Published asset: $name"
     }
-    $client = New-Object Net.WebClient
-    $client.Headers.Add('User-Agent','PensionerSimulator-Release')
-    $remoteBytes = $client.DownloadData("https://github.com/$repo/releases/download/v0.1.0/PensionerSimulator-Setup-0.1.0.exe")
-    $sha = [Security.Cryptography.SHA256]::Create()
-    $remoteHash = [BitConverter]::ToString($sha.ComputeHash($remoteBytes)).Replace('-','')
+    $downloadPath = Join-Path (Get-Location).Path 'artifacts/published-setup.exe'
+    curl.exe --fail --silent --show-error --location --connect-timeout 15 --max-time 90 --output $downloadPath "https://github.com/$repo/releases/download/v0.1.0/PensionerSimulator-Setup-0.1.0.exe"
+    if ($LASTEXITCODE -ne 0) { throw 'Public installer download failed.' }
+    $remoteHash = (Get-FileHash $downloadPath -Algorithm SHA256).Hash
     $localHash = (Get-FileHash 'dist/PensionerSimulator-Setup-0.1.0.exe' -Algorithm SHA256).Hash
     if ($remoteHash -ne $localHash) { throw 'Published installer checksum differs.' }
     Write-Output "Public installer download verified; SHA256: $remoteHash"
