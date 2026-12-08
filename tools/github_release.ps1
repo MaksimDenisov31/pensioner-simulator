@@ -32,34 +32,34 @@ try {
     if ($remotes -notcontains 'origin') { git -c "safe.directory=$root" remote add origin "https://github.com/$repo.git" }
     git -c "safe.directory=$root" push -u origin main
     if ($LASTEXITCODE -ne 0) { throw 'Git source push failed.' }
-    git -c "safe.directory=$root" push origin v0.1.0
+    git -c "safe.directory=$root" push origin v0.2.0
     if ($LASTEXITCODE -ne 0) { throw 'Git tag push failed.' }
-    try { $release = Invoke-Api "/repos/$repo/releases/tags/v0.1.0" }
+    try { $release = Invoke-Api "/repos/$repo/releases/tags/v0.2.0" }
     catch {
         if ([int]$_.Exception.Response.StatusCode -ne 404) { throw }
-        $release = Invoke-Api "/repos/$repo/releases" 'POST' @{ tag_name='v0.1.0'; name='Pensioner Simulator 0.1.0'; prerelease=$true; body='First playable 2D prototype for Windows 10/11 x64. Includes the 67-year-old grandfather, cottage, greenhouse, bathhouse, vegetables, orchard, flowers, four seasons, trade and autosave. Controls: WASD/arrows, E, R, 1-3. Setup and portable ZIP include .NET. Verified with 21 game checks, 12 UI checks and a test installation. No audio or 3D yet.' }
+        $release = Invoke-Api "/repos/$repo/releases" 'POST' @{ tag_name='v0.2.0'; name='Pensioner Simulator 0.2.0 - Third-Person 3D'; prerelease=$true; body='Rebuilt as a real third-person 3D game for Windows 10/11 x64. Animated 67-year-old grandfather, mouse-controlled orbit camera, physical collisions, lighting and shadows, cottage, greenhouse, bathhouse, vegetables, orchard, flowers, four seasons, trade and autosave. Old 2D progress is imported without changing the original save. Controls: WASD/arrows, mouse, E, R, 1-3, Esc/Tab, F1. Setup and portable ZIP include the engine and resources; no separate Godot or .NET install required. Verified with 35 model and 3D runtime checks and screenshots of every season in both UI themes. Stylized prototype, no audio or house interiors yet. Previous 0.1.0 release remains available.' }
     }
     $upload = ($release.upload_url -split '\{')[0]
-    foreach ($name in @('PensionerSimulator-Setup-0.1.0.exe','PensionerSimulator-0.1.0-win-x64.zip')) {
+    foreach ($name in @('PensionerSimulator-Setup-0.2.0.exe','PensionerSimulator-0.2.0-win-x64.zip')) {
         if ($release.assets.name -notcontains $name) {
             # Pipe authorization to curl's in-memory configuration, never to its command line.
             $curlConfig = 'header = "Authorization: Bearer ' + $credential['password'] + '"' + "`n" + 'header = "Accept: application/vnd.github+json"' + "`n" + 'header = "Content-Type: application/octet-stream"' + "`n" + 'header = "User-Agent: PensionerSimulator-Release"'
             $ErrorActionPreference = 'Continue'
-            $uploadResponse = $curlConfig | curl.exe --config - --show-error --fail --header 'Expect:' --connect-timeout 15 --max-time 120 --request POST --data-binary "@dist/$name" "$($upload)?name=$name" 2> artifacts/upload-progress.txt
+            $uploadResponse = $curlConfig | curl.exe --config - --show-error --fail --header 'Expect:' --connect-timeout 15 --max-time 120 --request POST --data-binary "@dist/0.2.0/$name" "$($upload)?name=$name" 2> artifacts/upload-progress.txt
             $uploadExit = $LASTEXITCODE
             $ErrorActionPreference = 'Stop'
             $curlConfig = $null
             if ($uploadExit -ne 0) { throw "Upload failed for $name; curl exit $uploadExit" }
             $uploadedAsset = ($uploadResponse -join "`n") | ConvertFrom-Json
-            if ($uploadedAsset.size -ne (Get-Item (Join-Path 'dist' $name)).Length) { throw 'Uploaded asset size differs.' }
+            if ($uploadedAsset.size -ne (Get-Item (Join-Path 'dist/0.2.0' $name)).Length) { throw 'Uploaded asset size differs.' }
         }
         Write-Output "Published asset: $name"
     }
     $downloadPath = Join-Path (Get-Location).Path 'artifacts/published-setup.exe'
-    curl.exe --fail --silent --show-error --location --connect-timeout 15 --max-time 90 --output $downloadPath "https://github.com/$repo/releases/download/v0.1.0/PensionerSimulator-Setup-0.1.0.exe"
+    curl.exe --fail --silent --show-error --location --connect-timeout 15 --max-time 90 --output $downloadPath "https://github.com/$repo/releases/download/v0.2.0/PensionerSimulator-Setup-0.2.0.exe"
     if ($LASTEXITCODE -ne 0) { throw 'Public installer download failed.' }
     $remoteHash = (Get-FileHash $downloadPath -Algorithm SHA256).Hash
-    $localHash = (Get-FileHash 'dist/PensionerSimulator-Setup-0.1.0.exe' -Algorithm SHA256).Hash
+    $localHash = (Get-FileHash 'dist/0.2.0/PensionerSimulator-Setup-0.2.0.exe' -Algorithm SHA256).Hash
     if ($remoteHash -ne $localHash) { throw 'Published installer checksum differs.' }
     Write-Output "Public installer download verified; SHA256: $remoteHash"
     Write-Output "Release: $($release.html_url)"

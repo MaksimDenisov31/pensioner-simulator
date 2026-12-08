@@ -7,3 +7,5 @@ artifacts/
 .vs/
 __pycache__/
 *.pyc
+.tools/
+godot/.godot/
