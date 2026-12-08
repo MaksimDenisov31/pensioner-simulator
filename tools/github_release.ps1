@@ -1,0 +1,63 @@
+$ErrorActionPreference = 'Stop'
+Set-Location (Split-Path $PSScriptRoot -Parent)
+$env:GIT_TERMINAL_PROMPT = '0'
+$env:GCM_INTERACTIVE = 'never'
+$repo = 'MaksimDenisov31/pensioner-simulator'
+$root = (Get-Location).Path.Replace('\','/')
+try {
+    $credentialText = "protocol=https`nhost=github.com`n`n" | git credential fill 2>$null
+    $credential = @{}
+    foreach ($line in $credentialText) {
+        $pair = $line -split '=', 2
+        if ($pair.Count -eq 2) { $credential[$pair[0]] = $pair[1] }
+    }
+    if (-not $credential['password']) { throw 'Git Credential Manager did not return authorization.' }
+    $headers = @{ Authorization = 'Bearer ' + $credential['password']; Accept = 'application/vnd.github+json'; 'User-Agent' = 'PensionerSimulator-Release'; 'X-GitHub-Api-Version' = '2022-11-28' }
+    function Invoke-Api($path, $method = 'GET', $body = $null) {
+        $parameters = @{ Uri = 'https://api.github.com' + $path; Headers = $headers; Method = $method }
+        if ($null -ne $body) { $parameters.Body = [Text.Encoding]::UTF8.GetBytes(($body | ConvertTo-Json -Depth 10)); $parameters.ContentType = 'application/json; charset=utf-8' }
+        Invoke-RestMethod @parameters
+    }
+    $account = Invoke-Api '/user'
+    Write-Output "Authenticated account: $($account.login)"
+    if ($account.login -ne 'MaksimDenisov31') { throw 'GitHub account mismatch.' }
+    if ($args -contains '--check') { exit 0 }
+    try { $repository = Invoke-Api "/repos/$repo" }
+    catch {
+        if ([int]$_.Exception.Response.StatusCode -ne 404) { throw }
+        $repository = Invoke-Api '/user/repos' 'POST' @{ name='pensioner-simulator'; private=$false; description='Pensioner Simulator: a cozy Windows game with gardening and four seasons.' }
+    }
+    if (-not $repository.permissions.push) { throw 'Repository does not grant push permission.' }
+    $remotes = git -c "safe.directory=$root" remote
+    if ($remotes -notcontains 'origin') { git -c "safe.directory=$root" remote add origin "https://github.com/$repo.git" }
+    git -c "safe.directory=$root" push -u origin main
+    if ($LASTEXITCODE -ne 0) { throw 'Git source push failed.' }
+    git -c "safe.directory=$root" push origin v0.1.0
+    if ($LASTEXITCODE -ne 0) { throw 'Git tag push failed.' }
+    try { $release = Invoke-Api "/repos/$repo/releases/tags/v0.1.0" }
+    catch {
+        if ([int]$_.Exception.Response.StatusCode -ne 404) { throw }
+        $release = Invoke-Api "/repos/$repo/releases" 'POST' @{ tag_name='v0.1.0'; name='Pensioner Simulator 0.1.0'; prerelease=$true; body='First playable 2D prototype for Windows 10/11 x64. Includes the 67-year-old grandfather, cottage, greenhouse, bathhouse, vegetables, orchard, flowers, four seasons, trade and autosave. Controls: WASD/arrows, E, R, 1-3. Setup and portable ZIP include .NET. Verified with 21 game checks, 12 UI checks and a test installation. No audio or 3D yet.' }
+    }
+    $upload = ($release.upload_url -split '\{')[0]
+    foreach ($name in @('PensionerSimulator-Setup-0.1.0.exe','PensionerSimulator-0.1.0-win-x64.zip')) {
+        if ($release.assets.name -notcontains $name) {
+            $null = Invoke-RestMethod -Uri "$($upload)?name=$name" -Method Post -Headers $headers -ContentType 'application/octet-stream' -InFile (Join-Path 'dist' $name)
+        }
+        Write-Output "Published asset: $name"
+    }
+    $client = New-Object Net.WebClient
+    $client.Headers.Add('User-Agent','PensionerSimulator-Release')
+    $remoteBytes = $client.DownloadData("https://github.com/$repo/releases/download/v0.1.0/PensionerSimulator-Setup-0.1.0.exe")
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $remoteHash = [BitConverter]::ToString($sha.ComputeHash($remoteBytes)).Replace('-','')
+    $localHash = (Get-FileHash 'dist/PensionerSimulator-Setup-0.1.0.exe' -Algorithm SHA256).Hash
+    if ($remoteHash -ne $localHash) { throw 'Published installer checksum differs.' }
+    Write-Output "Public installer download verified; SHA256: $remoteHash"
+    Write-Output "Release: $($release.html_url)"
+} catch {
+    Write-Output ('Publication failed: ' + $_.Exception.Message)
+    exit 1
+} finally {
+    $headers = $null; $credential = $null; $credentialText = $null
+}
