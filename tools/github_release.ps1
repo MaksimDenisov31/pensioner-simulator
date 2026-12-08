@@ -14,7 +14,7 @@ try {
     if (-not $credential['password']) { throw 'Git Credential Manager did not return authorization.' }
     $headers = @{ Authorization = 'Bearer ' + $credential['password']; Accept = 'application/vnd.github+json'; 'User-Agent' = 'PensionerSimulator-Release'; 'X-GitHub-Api-Version' = '2022-11-28' }
     function Invoke-Api($path, $method = 'GET', $body = $null) {
-        $parameters = @{ Uri = 'https://api.github.com' + $path; Headers = $headers; Method = $method }
+        $parameters = @{ Uri = 'https://api.github.com' + $path; Headers = $headers; Method = $method; TimeoutSec = 30 }
         if ($null -ne $body) { $parameters.Body = [Text.Encoding]::UTF8.GetBytes(($body | ConvertTo-Json -Depth 10)); $parameters.ContentType = 'application/json; charset=utf-8' }
         Invoke-RestMethod @parameters
     }
@@ -42,7 +42,13 @@ try {
     $upload = ($release.upload_url -split '\{')[0]
     foreach ($name in @('PensionerSimulator-Setup-0.1.0.exe','PensionerSimulator-0.1.0-win-x64.zip')) {
         if ($release.assets.name -notcontains $name) {
-            $null = Invoke-RestMethod -Uri "$($upload)?name=$name" -Method Post -Headers $headers -ContentType 'application/octet-stream' -InFile (Join-Path 'dist' $name)
+            # Pipe authorization to curl's in-memory configuration, never to its command line.
+            $curlConfig = 'header = "Authorization: Bearer ' + $credential['password'] + '"' + "`n" + 'header = "Accept: application/vnd.github+json"' + "`n" + 'header = "Content-Type: application/octet-stream"' + "`n" + 'header = "User-Agent: PensionerSimulator-Release"'
+            $uploadResponse = $curlConfig | curl.exe --config - --silent --show-error --fail --connect-timeout 15 --max-time 120 --request POST --data-binary "@dist/$name" "$($upload)?name=$name"
+            $curlConfig = $null
+            if ($LASTEXITCODE -ne 0) { throw "Upload failed for $name; curl exit $LASTEXITCODE" }
+            $uploadedAsset = ($uploadResponse -join "`n") | ConvertFrom-Json
+            if ($uploadedAsset.size -ne (Get-Item (Join-Path 'dist' $name)).Length) { throw 'Uploaded asset size differs.' }
         }
         Write-Output "Published asset: $name"
     }
