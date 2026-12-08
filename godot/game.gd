@@ -1,7 +1,8 @@
 extends Node3D
 
 const State = preload("res://farm_state.gd")
-const SAVE = "user://save-3d.json"
+const InteriorBuilder = preload("res://interiors.gd")
+const SAVE = "user://save-3d-v3.json"
 var farm = State.new()
 var world: Node3D
 var crops_root: Node3D
@@ -65,6 +66,16 @@ var resize_edge = Vector2i.ZERO
 var resize_start_mouse = Vector2i.ZERO
 var resize_start_rect = Rect2i()
 var restore_rect = Rect2i(80,60,1440,900)
+var interiors
+var pending_action = {}
+var water_label: Label
+var water_bar: ProgressBar
+var location_label: Label
+var water_surface: MeshInstance3D
+var water_stream: GPUParticles3D
+var well_bucket: Node3D
+var well_rope: MeshInstance3D
+var well_wheel: Node3D
 
 class WindowDot extends Button:
 	var dot_color = Color.WHITE
@@ -85,12 +96,14 @@ func _ready():
 	if not test_mode: load_progress()
 	world = Node3D.new()
 	add_child(world)
+	interiors = InteriorBuilder.new(self)
 	build_environment()
 	build_landscape()
-	build_house(Vector3(-7.3, 0, -8.0), false)
-	build_house(Vector3(8.0, 0, -8.0), true)
+	build_house(Vector3(-7.3, 0, -8.5), false)
+	build_house(Vector3(9.0, 0, -8.5), true)
 	build_greenhouse()
 	build_garden()
+	if has_meta("saved_doors"): interiors.restore_doors(get_meta("saved_doors"))
 	build_character()
 	build_camera()
 	build_interface()
@@ -103,6 +116,7 @@ func _ready():
 	get_tree().auto_accept_quit = false
 	if smoke_mode: call_deferred("run_smoke")
 	elif "--self-test" in args: call_deferred("run_runtime_checks")
+	else: call_deferred("validate_spawn")
 
 func mat(hex_color, roughness = 0.9):
 	var key = str(hex_color) + str(roughness)
@@ -251,8 +265,8 @@ func build_landscape():
 	var leaves = seasonal("leaves", "7b9b57")
 	seasonal("leaves_light", "9daf70")
 	var path = seasonal("path", "b7a280")
-	box(Vector3(0, -0.18, 0), Vector3(260, 0.3, 260), ground, null, true)
-	box(Vector3(0, -0.03, 0), Vector3(29, 0.15, 30), ground)
+	box(Vector3(0, -0.105, 0), Vector3(260, 0.3, 260), ground, null, true)
+	box(Vector3(0, -0.02, 0), Vector3(29, 0.15, 30), ground)
 	box(Vector3(-0.2, 0.058, 5), Vector3(2.0, 0.025, 18), path)
 	box(Vector3(0, 0.06, -4.5), Vector3(18, 0.025, 1.8), path)
 	box(Vector3(-7.4, 0.06, -1.9), Vector3(1.7, 0.025, 6), path)
@@ -290,12 +304,39 @@ func build_landscape():
 	add_target("snow", Vector3(6.8, 0, 11), "Дорожка", "E · Убрать снег")
 	# An old well and a garden bench, each with a physical body.
 	var well = group(Vector3(2, 0, -7.5))
-	cylinder(Vector3(0, 0.5, 0), 0.68, 0.95, mat("9c9b8c"), well)
-	cylinder(Vector3(0, 0.99, 0), 0.52, 0.015, mat("496e7a", 0.25), well)
+	var well_wall = CylinderMesh.new()
+	well_wall.bottom_radius = .68
+	well_wall.top_radius = .68
+	well_wall.height = .95
+	well_wall.cap_top = false
+	var well_stone = mat("9c9b8c").duplicate()
+	well_stone.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mesh_node(well_wall,well_stone,Vector3(0,.5,0),well)
+	cylinder(Vector3(0,.08,0),.55,.015,mat("253e40"),well)
+	cylinder(Vector3(0,.20,0),.52,.012,mat("496e7a",.25),well)
+	var rim = TorusMesh.new()
+	rim.inner_radius = .53
+	rim.outer_radius = .76
+	rim.rings = 24
+	rim.ring_segments = 8
+	mesh_node(rim,mat("b5b3a0"),Vector3(0,.98,0),well)
 	for x in [-0.8, 0.8]: box(Vector3(x, 1.2, 0), Vector3(0.13, 2.4, 0.13), mat("8b6a48"), well)
 	box(Vector3(0, 2.4, 0), Vector3(2, 0.18, 1.6), mat("a07752"), well)
 	box(Vector3(2, 0.5, -7.5), Vector3(1.3, 1, 1.3), wood, null, true).visible = false
-	var bench = group(Vector3(-3.1, 0, -6.5))
+	well_bucket = group(Vector3(2,1.1,-7.5))
+	var bucket_mesh = CylinderMesh.new()
+	bucket_mesh.bottom_radius = .16
+	bucket_mesh.top_radius = .20
+	bucket_mesh.height = .35
+	bucket_mesh.cap_top = false
+	mesh_node(bucket_mesh,mat("8a9e97",.5),Vector3.ZERO,well_bucket)
+	well_rope = cylinder(Vector3(2,1.65,-7.5),.016,1.1,mat("9b8a63"))
+	well_wheel = group(Vector3(2.85,1.8,-7.5))
+	beam(Vector3.ZERO,Vector3(.32,0,0),.035,mat("827050"),well_wheel)
+	beam(Vector3(.32,0,0),Vector3(.32,.23,0),.035,mat("827050"),well_wheel)
+	add_target("well",Vector3(2,0,-7.5),"Колодец","E · Набрать воду в лейку")
+	targets.back()["range"] = 1.1
+	var bench = group(Vector3(2, 0, -3))
 	box(Vector3(0, 0.52, 0), Vector3(2.2, 0.16, 0.65), mat("ac8c60"), bench)
 	box(Vector3(0, 0.96, -0.3), Vector3(2.2, 0.52, 0.12), mat("ac8c60"), bench)
 	for x in [-0.8, 0.8]: box(Vector3(x, 0.27, 0), Vector3(0.12, 0.55, 0.5), mat("4a5f4b"), bench)
@@ -315,48 +356,16 @@ func build_landscape():
 	world.add_child(grass)
 	for i in range(440):
 		var pos = Vector3(rng.randf_range(-13.6, 13.6), 0.17, rng.randf_range(-13.9, 13.9))
+		if Rect2(-13.2,-13.1,11.8,9.3).has_point(Vector2(pos.x,pos.z)) or Rect2(5.3,-12.6,7.4,8.3).has_point(Vector2(pos.x,pos.z)): pos.y = -4
 		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, pos))
 
 func add_target(id, pos, title, hint, bed = -1):
 	targets.append({"id": id, "pos": pos, "title": title, "hint": hint, "bed": bed})
+	if bed>=0: targets.back()["range"] = 1.9
 
 func build_house(pos, bath):
-	var n = group(pos)
-	var width = 5.2 if bath else 6.4
-	var depth = 4.8 if bath else 5.5
-	var height = 2.7 if bath else 3.2
-	var plank = mat("a88c62" if bath else "ceb382")
-	box(Vector3(0, 0.15, 0), Vector3(width + 0.25, 0.3, depth + 0.25), mat("8a8c7d"), n)
-	box(Vector3(0, height * 0.5 + 0.3, 0), Vector3(width, height, depth), plank, n, true)
-	for i in range(int(height / 0.25)):
-		box(Vector3(0, 0.4 + i * 0.25, depth * 0.5 + 0.025), Vector3(width, 0.025, 0.03), mat("927750" if bath else "b49a6d"), n)
-	var roof_mat = seasonal("bath_roof" if bath else "house_roof", "657465" if bath else "a36d58")
-	roof_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var w = width * 0.5 + 0.5
-	var z = depth * 0.5 + 0.5
-	var y = height + 0.45
-	var peak = y + 1.75
-	var roof = triangles([Vector3(-w,y,-z), Vector3(-w,y,z), Vector3(0,peak,z), Vector3(-w,y,-z), Vector3(0,peak,z), Vector3(0,peak,-z), Vector3(0,peak,-z),Vector3(0,peak,z),Vector3(w,y,z),Vector3(0,peak,-z),Vector3(w,y,z),Vector3(w,y,-z)], roof_mat, n)
-	roof.create_convex_collision()
-	triangles([Vector3(-width/2,y,depth/2), Vector3(width/2,y,depth/2), Vector3(0,peak-0.1,depth/2), Vector3(width/2,y,-depth/2),Vector3(-width/2,y,-depth/2),Vector3(0,peak-0.1,-depth/2)], plank, n)
-	box(Vector3(0, 1.4, depth / 2 + 0.05), Vector3(1.1, 2.2, 0.13), mat("715b42"), n)
-	sphere(Vector3(0.37, 1.32, depth / 2 + 0.14), Vector3(0.045,0.045,0.045), mat("d0b56d",0.3), n)
-	box(Vector3(0, 0.16, depth/2 + 0.7), Vector3(1.9,0.32,1.3), mat("a79a7d"), n)
-	for x in [-width * 0.31, width * 0.31]:
-		box(Vector3(x, 1.9, depth/2+0.07), Vector3(1.15,1.25,0.12), mat("e8ddbc"), n)
-		box(Vector3(x, 1.9, depth/2+0.145), Vector3(0.94,1.02,0.035), mat("7297a1",0.22), n)
-		box(Vector3(x, 1.9, depth/2+0.18), Vector3(0.06,1.04,0.05), mat("e5d9b6"), n)
-		box(Vector3(x, 1.9, depth/2+0.18), Vector3(1.0,0.06,0.05), mat("e5d9b6"), n)
-		box(Vector3(x, 1.24, depth/2+0.2), Vector3(1.3,0.1,0.3), mat("d4c197"), n)
-	box(Vector3(width*.26, height+1.5, -0.8), Vector3(0.6,1.9,0.6), mat("907d69"), n)
-	box(Vector3(width*.26, height+2.47, -0.8), Vector3(0.77,0.12,0.77), mat("695d50"), n)
-	if bath:
-		steam = make_particles(Vector3(pos.x+width*.26, height+2.8, pos.z-0.8), false, true)
-		for i in range(8):
-			var log_mesh = cylinder(Vector3(width/2+0.6,0.18+(i/3)*.29,-1+(i%3)*.36),0.14,0.9,mat("97714b"),n)
-			log_mesh.rotation_degrees.z = 90
-	sign_board("БАНЯ" if bath else "ДОМ", pos + Vector3(-width/2-.6,1.4,depth/2+.5),1.6)
-	add_target("bath" if bath else "house", pos+Vector3(0,0,depth/2+1.15), "Баня" if bath else "Дом", "E · Попариться, 30 ₽" if bath else "E · Спать до завтра    R · Обед, 20 ₽")
+	if bath: interiors.build_bath(pos)
+	else: interiors.build_house(pos)
 
 func build_greenhouse():
 	var n = group(Vector3(8,0,3.3))
@@ -367,7 +376,7 @@ func build_greenhouse():
 	glass.cull_mode = BaseMaterial3D.CULL_DISABLED
 	glass.roughness = 0.22
 	glass.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
-	box(Vector3(0,.1,0),Vector3(5.3,.2,7.5),mat("9b9d80"),n)
+	box(Vector3(0,-.055,0),Vector3(5.3,.2,7.5),mat("9b9d80"),n)
 	for x in [-2.65,2.65]:
 		box(Vector3(x,1.5,0),Vector3(.06,3,7.5),glass,n,true,8)
 		for z in [-3.75,-1.25,1.25,3.75]: box(Vector3(x,1.55,z),Vector3(.09,3.1,.09),frame,n)
@@ -472,7 +481,7 @@ func build_character():
 	player = CharacterBody3D.new()
 	player.name = "Grandfather67"
 	player.collision_layer = 2
-	player.collision_mask = 9
+	player.collision_mask = 25
 	player.floor_snap_length = .4
 	player.floor_max_angle = deg_to_rad(46)
 	add_child(player)
@@ -537,7 +546,16 @@ func build_character():
 	beam(Vector3(-.03,-.57,-.04),Vector3(-.03,-1.34,.04),.024,mat("7c6449"),left_arm)
 	beam(Vector3(-.03,-.57,-.04),Vector3(.07,-.57,-.04),.028,mat("7c6449"),left_arm)
 	watering_can = group(Vector3(.1,-.56,-.1),right_arm)
-	cylinder(Vector3(0,-.03,0),.14,.25,mat("749c9e",.5),watering_can)
+	watering_can.rotation.y = PI/2
+	var can_mesh = CylinderMesh.new()
+	can_mesh.bottom_radius = .14
+	can_mesh.top_radius = .14
+	can_mesh.height = .25
+	can_mesh.cap_top = false
+	var can_material = mat("749c9e",.5).duplicate()
+	can_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mesh_node(can_mesh,can_material,Vector3(0,-.03,0),watering_can)
+	water_surface = cylinder(Vector3(0,-.13,0),.13,.006,mat("6aadb9",.2),watering_can)
 	beam(Vector3(.1,0,0),Vector3(.35,.07,0),.035,mat("749c9e",.5),watering_can)
 	cylinder(Vector3(.35,.07,0),.065,.03,mat("9ab6ae"),watering_can).rotation_degrees.z = -60
 	var handle = TorusMesh.new()
@@ -547,6 +565,27 @@ func build_character():
 	handle.ring_segments = 5
 	mesh_node(handle,mat("749c9e",.5),Vector3(0,.13,0),watering_can).rotation_degrees.x = 90
 	watering_can.visible = false
+	water_stream = GPUParticles3D.new()
+	world.add_child(water_stream)
+	water_stream.amount = 65
+	water_stream.lifetime = .55
+	var process = ParticleProcessMaterial.new()
+	process.direction = Vector3.DOWN
+	process.spread = 12
+	process.initial_velocity_min = .7
+	process.initial_velocity_max = 1.3
+	process.gravity = Vector3(0,-5,0)
+	process.scale_min = .012
+	process.scale_max = .023
+	water_stream.process_material = process
+	var droplet = SphereMesh.new()
+	droplet.radius = 1
+	droplet.height = 2
+	droplet.radial_segments = 6
+	droplet.rings = 3
+	droplet.material = mat("93c9da",.25)
+	water_stream.draw_pass_1 = droplet
+	water_stream.emitting = false
 
 func build_camera():
 	camera = Camera3D.new()
@@ -558,10 +597,15 @@ func build_camera():
 	update_camera(1.0, true)
 
 func update_camera(delta, snap = false):
+	interiors.update(delta)
 	var look = player.position + Vector3(0,1.35,0)
-	var offset = Vector3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))*distance
+	var inside = interiors.zone!="outside"
+	weather_particles.visible = not inside
+	var use_distance = minf(distance,4.2) if inside else distance
+	var use_pitch = maxf(pitch,.61) if inside else pitch
+	var offset = Vector3(sin(yaw)*cos(use_pitch),sin(use_pitch),cos(yaw)*cos(use_pitch))*use_distance
 	var ideal = look+offset
-	var query = PhysicsRayQueryParameters3D.create(look,ideal,1,[player.get_rid()])
+	var query = PhysicsRayQueryParameters3D.create(look,ideal,1 if inside else 17,[player.get_rid()])
 	var hit = get_world_3d().direct_space_state.intersect_ray(query)
 	if not hit.is_empty(): ideal = hit.position - offset.normalized()*.32
 	var desired = ideal if snap else camera.position.lerp(ideal,1-exp(-12*delta))
@@ -570,6 +614,7 @@ func update_camera(delta, snap = false):
 	if not hit.is_empty(): desired = hit.position-(desired-look).normalized()*.25
 	camera.position = desired
 	if camera.position.distance_to(look) > .05: camera.look_at(look)
+	interiors.fade_walls(camera.position,look)
 
 func _physics_process(delta):
 	if player == null: return
@@ -580,14 +625,18 @@ func _physics_process(delta):
 		var right = Vector3(cos(yaw),0,-sin(yaw))
 		var motion = right*ix-forward*iz
 		if motion.length() > 1: motion = motion.normalized()
+		if not pending_action.is_empty() and motion.length()>.1: cancel_action()
 		var speed = 3.2
+		speed *= 1.0-.17*farm.can_water/State.CAN_CAPACITY
 		if farm.season() == 3 and not farm.snow_cleared: speed *= .78
-		if action_time > 0: speed *= .15
+		if not pending_action.is_empty(): speed = 0
 		player.velocity.x = move_toward(player.velocity.x,motion.x*speed,delta*15)
 		player.velocity.z = move_toward(player.velocity.z,motion.z*speed,delta*15)
 		if not player.is_on_floor(): player.velocity.y -= 18*delta
 		else: player.velocity.y = -.5
 		player.move_and_slide()
+		farm.tick(delta)
+		tick_action(delta)
 		if motion.length() > .1:
 			var facing = atan2(-motion.x,-motion.z)
 			avatar.rotation.y = lerp_angle(avatar.rotation.y,facing,1-exp(-10*delta))
@@ -607,32 +656,70 @@ func animate_character(delta, speed):
 	right_leg.rotation.x = -sin(animation_time)*.39*stride
 	left_arm.rotation.x = -sin(animation_time)*.19*stride+.06
 	right_arm.rotation.x = sin(animation_time)*.25*stride
-	avatar.position.y = abs(sin(animation_time))*.025*stride
-	torso.rotation.x = deg_to_rad(7) + (sin((1-action_time)*PI)*.33 if action_time>0 else 0)
-	if action_time>0: right_arm.rotation.x = -.8
-	watering_can.visible = action_time>0 and water_action
+	avatar.position.y = .035+abs(sin(animation_time))*.025*stride
+	torso.rotation.x = deg_to_rad(-7)-(sin((1-action_time)*PI)*.2 if action_time>0 else 0)
+	if not pending_action.is_empty() or action_time>0: right_arm.rotation.x = .65
+	watering_can.visible = farm.can_equipped
+	watering_can.rotation.z = -.45 if not pending_action.is_empty() and pending_action.kind=="pour" else 0.0
+	water_surface.position.y = -.14+.22*farm.can_water/State.CAN_CAPACITY
+	water_surface.visible = farm.can_water>.01
+	water_stream.global_position = watering_can.to_global(Vector3(.35,.07,0))
+	water_stream.emitting = not pending_action.is_empty() and pending_action.kind=="pour"
 
 func nearest_target():
 	var found = {}
 	var best = 2.35
 	for t in targets:
+		var area = t.get("area","outside")
+		if area!="any" and area!=interiors.locate(player.position): continue
 		var dist = Vector2(player.position.x-t.pos.x,player.position.z-t.pos.z).length()
-		if dist < best:
+		if dist < minf(best,t.get("range",2.35)):
+			var q = PhysicsRayQueryParameters3D.create(player.position+Vector3(0,1.1,0),t.pos+Vector3(0,1.1,0),16)
+			var hit = get_world_3d().direct_space_state.intersect_ray(q)
+			if not hit.is_empty() and hit.collider.get_meta("door_key","")!=t.get("door_key","not-a-door"): continue
 			best = dist
 			found = t
 	return found
 
 func interact(alternate = false):
 	if paused: return
+	if not pending_action.is_empty():
+		farm.message = "Действие выполняется. Движение или Esc — прервать."
+		return
 	var t = nearest_target()
 	if t.is_empty():
 		farm.message = "Подойдите к грядке, двери дома, бане, саду или калитке."
 		return
-	var old_day = farm.day
+	if t.id=="door":
+		interiors.toggle_door(t.door_key)
+		save_progress()
+		return
+	if t.id=="well":
+		if farm.can_water>=State.CAN_CAPACITY-.01:
+			farm.message = "Лейка уже полная — 8 литров."
+			return
+		if farm.spend(2): begin_action("fill",(State.CAN_CAPACITY-farm.can_water)*.55+.8,t,"Набираем воду из колодца")
+		return
+	if t.id in ["sleep","meal","rest","stove","bath","shower"]:
+		if t.id=="bath" and (farm.bath_used or farm.bath_temperature<55 or farm.bath_water<2):
+			farm.use("bath")
+			return
+		if t.id=="shower" and (farm.shower_used or farm.bath_water<10):
+			farm.use("shower")
+			return
+		begin_action(t.id,4.0 if t.id in ["bath","shower","rest"] else 2.5,t,{"sleep":"Ложимся спать","meal":"Обедаем","rest":"Отдыхаем","stove":"Растапливаем печь","bath":"Паримся","shower":"Принимаем душ"}[t.id])
+		return
+	if t.id in ["tree","flowers","tank"]:
+		if t.id=="tree" and farm.tree_growth>=3 and farm.season() in [1,2]: pass
+		else:
+			begin_pour(t)
+			return
 	water_action = t.id in ["tree","flowers"]
 	if t.id == "bed":
 		var b = farm.beds[t.bed]
-		water_action = b.kind >= 0 and not b.water and b.weeds == 0
+		if b.kind>=0 and b.growth<State.GROW_DAYS[b.kind] and b.weeds==0 and not (t.bed<8 and farm.season()==3):
+			begin_pour(t)
+			return
 		farm.work(t.bed,selected)
 	else: farm.use(t.id,alternate)
 	action_time = .85
@@ -640,9 +727,78 @@ func interact(alternate = false):
 	if direction.length()>.3: avatar.rotation.y = atan2(-direction.x,-direction.z)
 	refresh_season()
 	refresh_plants()
-	if old_day != farm.day: fade_day()
 	save_progress()
 	update_interface()
+
+func begin_action(kind, duration, target, title):
+	pending_action = {"kind":kind,"duration":duration,"elapsed":0.0,"target":target,"title":title,"litres":0.0,"done":0.0,"start":player.position}
+	farm.can_equipped = true if kind in ["fill","pour"] else farm.can_equipped
+	if kind in ["sleep","meal","rest","bath","shower"]: farm.can_equipped = false
+	player.velocity = Vector3.ZERO
+	var direction = target.pos-player.position
+	if direction.length()>.1: avatar.rotation.y = atan2(-direction.x,-direction.z)
+	farm.message = title+"… Движение — прервать."
+
+func begin_pour(t):
+	var needed = farm.water_needed(t.id,t.bed)
+	if needed<.01:
+		farm.message = "Влаги достаточно или полив сейчас не нужен."
+		return
+	if farm.can_water<.01:
+		farm.message = "Лейка пустая. Подойдите к колодцу и нажмите E."
+		return
+	if not farm.spend(3): return
+	var amount = minf(farm.can_water,needed)
+	begin_action("pour",amount/.9+.4,t,"Переливаем воду в бак" if t.id=="tank" else "Поливаем")
+	pending_action.litres = amount
+
+func tick_action(delta):
+	if pending_action.is_empty(): return
+	var a = pending_action
+	if player.position.distance_to(a.start)>.4:
+		cancel_action()
+		return
+	a.elapsed = minf(a.duration,a.elapsed+delta)
+	var fraction = a.elapsed/a.duration
+	if a.kind=="pour":
+		var used = farm.pour(a.target.id,a.target.bed,maxf(0,a.litres*fraction-a.done))
+		a.done += used
+		if a.done>0 and a.done-used<.0001: refresh_plants()
+	if a.kind=="fill":
+		well_bucket.position.y = 1.1-sin(fraction*PI)*1.15+fraction*.7
+		well_rope.position.y = (2.2+well_bucket.position.y)/2
+		well_rope.mesh.height = maxf(.1,2.2-well_bucket.position.y)
+		well_wheel.rotation.x += delta*4
+	if a.elapsed<a.duration: return
+	pending_action = {}
+	match a.kind:
+		"fill":
+			var added = farm.fill_can()
+			farm.message = "Набрано %.1f л. Лейка: %.1f / 8 л." % [added,farm.can_water]
+		"pour": farm.message = "Вылито %.1f л. Осталось %.1f / 8 л. Влага сохранена." % [a.done,farm.can_water]
+		"sleep":
+			farm.sleep()
+			fade_day()
+		"meal": farm.use("house",true)
+		"stove": farm.light_bath()
+		_: farm.use(a.kind)
+	well_bucket.position.y = 1.1
+	well_rope.position.y = 1.65
+	well_rope.mesh.height = 1.1
+	refresh_season()
+	refresh_plants()
+	save_progress()
+
+func cancel_action():
+	if pending_action.is_empty(): return
+	farm.message = "Действие прервано. Вода уже впиталась, потраченный объём не возвращается." if pending_action.kind=="pour" else "Действие прервано."
+	pending_action = {}
+	water_stream.emitting = false
+	well_bucket.position.y = 1.1
+	well_rope.position.y = 1.65
+	well_rope.mesh.height = 1.1
+	refresh_plants()
+	save_progress()
 
 func fade_day():
 	var rect = ColorRect.new()
@@ -666,6 +822,9 @@ func _unhandled_input(event):
 	if not event is InputEventKey or not event.pressed or event.echo: return
 	match event.physical_keycode:
 		KEY_ESCAPE:
+			if not pending_action.is_empty():
+				cancel_action()
+				return
 			if help_layer.visible: show_help(false)
 			elif Input.mouse_mode == Input.MOUSE_MODE_CAPTURED: Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 			else: toggle_pause()
@@ -675,6 +834,7 @@ func _unhandled_input(event):
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED
 		KEY_E: interact()
 		KEY_R: interact(true)
+		KEY_Q: farm.can_equipped = not farm.can_equipped; save_progress()
 		KEY_1: selected = 0
 		KEY_2: selected = 1
 		KEY_3: selected = 2
@@ -699,7 +859,7 @@ func refresh_season():
 	process.scale_min = .018 if s!=3 else .03
 	process.scale_max = .028 if s!=3 else .065
 	process.gravity = Vector3(.1,-.4,0) if s==3 else Vector3(.1,-2,0)
-	steam.emitting = farm.bath_used
+	steam.emitting = farm.bath_temperature>45 and farm.bath_fuel>0
 
 func clear_children(node):
 	for child in node.get_children():
@@ -713,6 +873,7 @@ func refresh_plants():
 	clear_children(snow_root)
 	for i in range(12):
 		var b = farm.beds[i]
+		farm.normalize_bed(b)
 		var pos = bed_positions[i]
 		box(pos+Vector3(0,.265,0),Vector3(1.9,.025,2.1),mat("e0e8e1" if farm.season()==3 and i<8 else "584c38" if b.water else "7a6148"),crops_root)
 		if b.kind < 0: continue
@@ -842,6 +1003,26 @@ func build_interface():
 		energy_bar.add_theme_stylebox_override(pair[0],style)
 	energy_bar.size = Vector2(248,7)
 	energy_label = ui_label("",Vector2(281,100),Vector2(86,24),13,info)
+	var water_panel = ui_panel(Vector2(22,207),Vector2(382,83))
+	water_label = ui_label("",Vector2(16,9),Vector2(351,25),15,water_panel)
+	water_bar = ProgressBar.new()
+	water_panel.add_child(water_bar)
+	water_bar.show_percentage = false
+	water_bar.max_value = State.CAN_CAPACITY
+	water_bar.step = .01
+	water_bar.position = Vector2(16,45)
+	for pair in [["background",Color("526255")],["fill",Color("70b7cb")]]:
+		var style = flat_style(pair[1],4)
+		style.content_margin_top = 0
+		style.content_margin_bottom = 0
+		water_bar.add_theme_stylebox_override(pair[0],style)
+	water_bar.size = Vector2(232,7)
+	ui_button("Лейка · Q",Vector2(263,35),Vector2(102,34),func(): farm.can_equipped=not farm.can_equipped; save_progress(),water_panel)
+	var place_panel = ui_panel(Vector2(-190,57),Vector2(380,49))
+	place_panel.anchor_left = .5
+	place_panel.anchor_right = .5
+	location_label = ui_label("",Vector2(12,10),Vector2(356,30),15,place_panel)
+	location_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var seasons = ui_panel(Vector2(-258,57),Vector2(236,134))
 	seasons.anchor_left = 1
 	seasons.anchor_right = 1
@@ -865,7 +1046,7 @@ func build_interface():
 	action_label = ui_label("",Vector2(16,12),Vector2(372,26),17,action_panel)
 	status = ui_label("",Vector2(16,42),Vector2(372,56),13,action_panel,true)
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	var controls = ui_label("WASD · ходить     Мышь · камера     E · действие     R · второе действие     1–3 · семена     Esc / Tab · курсор",Vector2(22,-22),Vector2(1388,20),11,null,true)
+	var controls = ui_label("WASD · ходить     Мышь · камера     E · действие     Q · лейка     1–3 · семена     Esc · отменить / курсор     F1 · помощь",Vector2(22,-22),Vector2(1388,20),11,null,true)
 	controls.anchor_top = 1
 	controls.anchor_bottom = 1
 	help_layer = Control.new()
@@ -882,7 +1063,7 @@ func build_interface():
 	pause_panel.anchor_bottom = .5
 	ui_label("Своя дача. Свой ритм.",Vector2(32,25),Vector2(668,48),32,pause_panel)
 	ui_label("Симулятор пенсионера · 3D · вид от третьего лица",Vector2(34,80),Vector2(666,28),16,pause_panel,true)
-	var text = "Вы управляете дедушкой 67 лет. Камера следует за ним.\n\nWASD / стрелки — ходить относительно камеры.\nМышь — осмотреться; колесо — приблизить / отдалить.\nЩёлкните по миру, чтобы включить управление камерой.\nEsc / Tab — освободить курсор; F1 — помощь.\n\nE рядом с грядкой — посадить, полить, прополоть или собрать.\n1–3 — выбрать овощ. Политые растения растут после сна.\nДом: E — спать, R — обед. Баня: E — восстановить силы.\nКалитка: E — продать урожай, R — купить семена.\n\nЧетыре сезона по 7 дней. Зимой выращиваем в теплице.\nПоливайте яблони и цветы, а зимой расчищайте дорожку.\nПрогресс сохраняется автоматически. F11 — развернуть окно."
+	var text = "WASD / стрелки — ходить; мышь — камера; колесо — масштаб.\nЩелчок по миру — захватить курсор; Esc / Tab — освободить.\nE — действие рядом, 1–3 — овощи, Q — взять / убрать лейку.\n\nЛейка вмещает 8 л и сначала пуста. У колодца E — набрать воду.\nНа грядке E — поливать. Вода уходит постепенно, влага остаётся.\nДвижение или Esc прерывает действие; вылитая вода не вернётся.\nТяжёлая лейка замедляет ходьбу. Пустая не поливает.\n\nУ двери E — открыть / закрыть. Внутри можно ходить по комнатам.\nСпальня: E у кровати — сон. Кухня: E у стола — обед, 20 ₽.\nВ зале и банной комнате отдыха можно присесть и восстановить силы.\nБаня: растопите печь за 30 ₽; парная нагревается около минуты.\nПариться можно от 55 °C. Душ тратит 10 л, парная — 2 л из бака.\nБак пополняется из лейки: подойдите к нему и нажмите E.\n\nКалитка: E — продать урожай, R — семена. Сон меняет день.\nЧетыре сезона по 7 дней. F1 — помощь, F11 — развернуть окно."
 	ui_label(text,Vector2(34,124),Vector2(666,395),16,pause_panel)
 	ui_button("На участок",Vector2(34,534),Vector2(432,47),func(): show_help(false); Input.mouse_mode=Input.MOUSE_MODE_CAPTURED,pause_panel)
 	ui_button("Сохранить и выйти",Vector2(481,534),Vector2(215,47),quit_game,pause_panel)
@@ -910,6 +1091,10 @@ func update_interface():
 	day_label.text = "%s · День %d из 7 · %s" % [State.SEASONS[farm.season()],farm.season_day(),farm.weather()]
 	energy_bar.value = farm.energy
 	energy_label.text = "Силы  %d" % farm.energy
+	water_label.text = "Лейка: %.1f / 8 л · %.1f кг%s" % [farm.can_water,.7+farm.can_water," · в руке" if farm.can_equipped else ""]
+	water_bar.value = farm.can_water
+	location_label.text = interiors.location_name(player.position)
+	if interiors.locate(player.position)=="bath": location_label.text += " · %d °C · бак %.0f л" % [farm.bath_temperature,farm.bath_water]
 	money_label.text = "%d ₽" % farm.money
 	season_label.text = "%s · Год %d" % [State.SEASONS[farm.season()],farm.year()]
 	inventory_label.text = "Корзина: %d / %d / %d овощей · %d яблок  |  Собрано: %d" % [farm.produce[0],farm.produce[1],farm.produce[2],farm.apples,farm.harvest]
@@ -925,20 +1110,25 @@ func update_interface():
 		focus_ring.position = target.pos+Vector3(0,.32,0)
 		if target.id=="bed":
 			var b = farm.beds[target.bed]
+			farm.normalize_bed(b)
 			if target.bed<8 and farm.season()==3: action_label.text = "Грядка замёрзла · пора в теплицу"
 			elif b.kind<0: action_label.text = "E · Посадить: "+State.CROPS[selected]
 			elif b.growth>=State.GROW_DAYS[b.kind]: action_label.text = "E · Собрать урожай"
 			elif b.weeds>0: action_label.text = "E · Прополоть грядку"
-			elif not b.water: action_label.text = "E · Полить грядку"
-			else: action_label.text = "Грядка полита · растёт после сна"
+			elif b.moisture<99.9: action_label.text = "E · Полить · Влажность %d %%" % b.moisture
+			else: action_label.text = "Грядка полита · Влажность 100 %"
+		elif target.id=="door": action_label.text = "E · Закрыть дверь" if interiors.doors[target.door_key].open else "E · Открыть дверь"
 		else: action_label.text = target.hint
+	if not pending_action.is_empty(): action_label.text = "%s · %d %%" % [pending_action.title,100*pending_action.elapsed/pending_action.duration]
 	status.text = farm.message
 
 func show_help(value):
 	help_layer.visible = value
 	paused = value
 	player.velocity = Vector3.ZERO
-	if value: Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if value:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		water_stream.emitting = false
 
 func toggle_pause(): show_help(not paused)
 
@@ -985,10 +1175,14 @@ func _process(_delta):
 		DisplayServer.window_set_size(size_value)
 		DisplayServer.window_set_position(origin)
 
-func load_progress():
-	if FileAccess.file_exists(SAVE):
-		var parsed = JSON.parse_string(FileAccess.get_file_as_string(SAVE))
+func load_progress(source_override = ""):
+	var source = source_override if not source_override.is_empty() else SAVE if FileAccess.file_exists(SAVE) else "user://save-3d.json"
+	if FileAccess.file_exists(source):
+		var parsed = JSON.parse_string(FileAccess.get_file_as_string(source))
 		if parsed is Dictionary and farm.restore(parsed.get("farm",{})):
+			if parsed.get("version",2)<3:
+				var backup = ProjectSettings.globalize_path(source)+".v2-backup.json"
+				if not FileAccess.file_exists(backup) and DirAccess.copy_absolute(ProjectSettings.globalize_path(source),backup)!=OK: set_meta("save_blocked",true)
 			loaded_save = true
 			dark = bool(parsed.get("dark",true))
 			yaw = float(parsed.get("yaw",0))
@@ -996,14 +1190,15 @@ func load_progress():
 			distance = clampf(float(parsed.get("distance",7.3)),3.2,11)
 			var pos = parsed.get("position",[0,9.3])
 			if pos is Array and pos.size()==2: set_meta("saved_position",pos)
+			set_meta("saved_doors",parsed.get("doors",{}))
 			var size_value = parsed.get("window_size",[1440,900])
 			if size_value is Array and size_value.size()==2:
 				var usable = DisplayServer.screen_get_usable_rect()
 				DisplayServer.window_set_size(Vector2i(clampi(int(size_value[0]),mini(1000,usable.size.x),usable.size.x),clampi(int(size_value[1]),mini(650,usable.size.y),usable.size.y)))
 			if parsed.get("maximized",false): call_deferred("toggle_maximize")
 		else:
-			var backup = ProjectSettings.globalize_path(SAVE)+".backup-"+str(Time.get_unix_time_from_system())
-			var err = DirAccess.copy_absolute(ProjectSettings.globalize_path(SAVE),backup)
+			var backup = ProjectSettings.globalize_path(source)+".backup-"+str(Time.get_unix_time_from_system())
+			var err = DirAccess.copy_absolute(ProjectSettings.globalize_path(source),backup)
 			if err!=OK: set_meta("save_blocked",true)
 			farm.message = "Сохранение не прочитано. Исходный файл сохранён отдельно."
 	else:
@@ -1020,7 +1215,7 @@ func save_progress():
 	var current_size = DisplayServer.window_get_size()
 	if not was_maximized and DisplayServer.window_get_mode()!=DisplayServer.WINDOW_MODE_MINIMIZED: saved_window_size = current_size
 	elif was_maximized: saved_window_size = restore_rect.size
-	var d = {"version":2,"farm":farm.data(),"dark":dark,"position":[player.position.x,player.position.z],"yaw":yaw,"pitch":pitch,"distance":distance,"window_size":[saved_window_size.x,saved_window_size.y],"maximized":was_maximized}
+	var d = {"version":3,"farm":farm.data(),"doors":interiors.door_data(),"dark":dark,"position":[player.position.x,player.position.z],"yaw":yaw,"pitch":pitch,"distance":distance,"window_size":[saved_window_size.x,saved_window_size.y],"maximized":was_maximized}
 	if not write_save_file(SAVE,d): farm.message = "Не удалось сохранить прогресс; проверьте папку сохранений."
 
 func write_save_file(path, d):
@@ -1035,6 +1230,22 @@ func quit_game():
 	save_progress()
 	get_tree().quit()
 
+func validate_spawn():
+	await get_tree().physics_frame
+	var q = PhysicsShapeQueryParameters3D.new()
+	var capsule_shape = CapsuleShape3D.new()
+	capsule_shape.radius = .29
+	capsule_shape.height = 1.7
+	q.shape = capsule_shape
+	q.transform = Transform3D(Basis.IDENTITY,player.position+Vector3(0,.96,0))
+	q.collision_mask = 25
+	q.exclude = [player.get_rid()]
+	if not get_world_3d().direct_space_state.intersect_shape(q,1).is_empty():
+		var zone = interiors.locate(player.position)
+		player.position = Vector3(-7.3,.1,-2.8) if zone=="house" else Vector3(9,.1,-3.3) if zone=="bath" else Vector3(0,.1,9.3)
+		farm.message = "Планировка обновлена. Дедушка перемещён на свободную дорожку; прогресс сохранён."
+	update_camera(1,true)
+
 func check(value, title):
 	if not value: test_errors.append(title)
 	return value
@@ -1047,126 +1258,13 @@ func output_directory():
 	return path
 
 func run_runtime_checks():
-	await get_tree().physics_frame
-	var results = []
-	var g = State.new()
-	g.work(0,0)
-	results.append(check(g.seeds[0]==7 and g.beds[0].kind==0 and g.energy==94,"Plant consumes seed and energy"))
-	g.sleep()
-	results.append(check(g.beds[0].growth==0,"Dry plants do not grow"))
-	for i in range(3):
-		g.beds[0].weeds = 0
-		g.beds[0].water = true
-		g.sleep()
-	results.append(check(g.beds[0].growth==3,"Watered potatoes mature after three nights"))
-	g.work(0,0)
-	results.append(check(g.produce[0]==3 and g.beds[0].kind==-1,"Harvest yields three vegetables"))
-	var money = g.money
-	g.use("gate")
-	results.append(check(g.money==money+75 and g.produce[0]==0,"Sell produce"))
-	g.use("gate")
-	results.append(check(g.money==money+75,"No duplicate sale"))
-	g.beds[0] = {"kind":1,"growth":0,"water":true,"weeds":1}
-	g.sleep()
-	results.append(check(g.beds[0].growth==0,"Weeds block growth"))
-	g.energy = 0
-	g.work(1,1)
-	results.append(check(g.beds[1].kind==-1,"Exhaustion blocks planting"))
-	g.day = 21
-	g.beds[8] = {"kind":2,"growth":0,"water":true,"weeds":0}
-	g.beds[1] = {"kind":0,"growth":0,"water":true,"weeds":0}
-	g.sleep()
-	results.append(check(g.season()==3 and g.beds[1].kind==-1 and g.beds[8].kind==2 and g.beds[8].growth==1,"Winter clears outdoors and protects greenhouse"))
-	g.work(1,0)
-	results.append(check(g.beds[1].kind==-1,"Outdoor winter planting is blocked"))
-	g.work(9,1)
-	results.append(check(g.beds[9].kind==1,"Greenhouse supports winter planting"))
-	g.energy = 20
-	money = g.money
-	g.use("bath")
-	results.append(check(g.energy==65 and g.money==money-30,"Bath restores energy and costs firewood"))
-	g.use("bath")
-	results.append(check(g.energy==65,"Bath once per day"))
-	g.use("snow")
-	money = g.money
-	g.use("snow")
-	results.append(check(g.snow_cleared and g.money==money,"Snow reward once per day"))
-	g.day = 28
-	g.sleep()
-	results.append(check(g.year()==2 and g.season()==0 and g.season_day()==1,"Winter wraps into spring"))
-	g.day = 8
-	g.tree_growth = 3
-	g.use("tree")
-	results.append(check(g.apples==4 and g.tree_growth==0,"Orchard harvest"))
-	g.use("flowers")
-	g.sleep()
-	results.append(check(g.flowers==1,"Flowers bloom after watering"))
-	g.money = 0
-	var seeds = g.seeds.duplicate()
-	g.use("gate",true)
-	results.append(check(g.seeds==seeds,"Unaffordable seed purchase is blocked"))
-	g.sleep()
-	results.append(check(g.energy==100,"Rest is free and always available"))
-	var copy = State.new()
-	results.append(check(copy.restore(JSON.parse_string(JSON.stringify(g.data()))) and copy.day==g.day and copy.beds[9].kind==g.beds[9].kind,"Save/load model round trip"))
-	var legacy = {"Day":11,"Money":781,"Seeds":[1,2,3],"Produce":[4,5,6],"Beds":[]}
-	for b in g.beds: legacy.Beds.append({"Kind":b.kind,"Growth":b.growth,"Water":b.water,"Weeds":b.weeds})
-	results.append(check(copy.import_legacy(legacy) and copy.day==11 and copy.money==781 and copy.seeds[2]==3,"Legacy 2D save migrates to 3D without rewriting original"))
-	results.append(check(not State.new().restore({"day":1,"beds":[]}),"Corrupt model is rejected"))
-	var save_test = output_directory().path_join("test-save.json")
-	var first_write = write_save_file(save_test,{"farm":g.data(),"dark":true,"yaw":1.2,"position":[2.0,3.0],"window_size":[1200,800]})
-	var second_write = write_save_file(save_test,{"farm":g.data(),"dark":false,"yaw":2.0,"position":[3.0,4.0],"window_size":[1300,850]})
-	var saved = JSON.parse_string(FileAccess.get_file_as_string(save_test))
-	results.append(check(first_write and second_write and saved.dark==false and saved.yaw==2.0 and saved.position[1]==4.0 and saved.window_size[0]==1300,"Atomic save replacement preserves current player, camera, theme and size"))
-	# Test actual 3D physics, camera, animation and interaction routing.
-	player.position = Vector3(-7.3,.1,-3.4)
-	for i in range(80):
-		await get_tree().physics_frame
-		player.velocity = Vector3(0,-1,-3.2)
-		player.move_and_slide()
-	results.append(check(player.position.z > -5.0,"Character collides with cottage wall"))
-	var day_before = farm.day
-	interact()
-	results.append(check(farm.day==day_before+1,"3D house interaction advances day"))
-	yaw = PI
-	update_camera(1,true)
-	results.append(check(camera.position.distance_to(player.position+Vector3(0,1.35,0)) < distance-1,"Camera retracts before opaque wall"))
-	player.position = Vector3(8,.1,9.4)
-	for i in range(110):
-		await get_tree().physics_frame
-		player.velocity = Vector3(0,-1,-3.2)
-		player.move_and_slide()
-	results.append(check(player.position.z < 5 and player.position.z > -.4,"Character enters greenhouse through doorway"))
-	player.position = Vector3(-6.5,.1,.2)
-	selected = 2
-	interact()
-	results.append(check(farm.beds[0].kind==2,"3D bed interaction plants selected vegetable"))
-	interact()
-	results.append(check(farm.beds[0].water,"3D bed interaction waters plant"))
-	player.position = Vector3(0,.1,8.6)
-	yaw = .7
-	update_camera(1,true)
-	var before = camera.position
-	yaw += PI*.5
-	update_camera(1,true)
-	results.append(check(before.distance_to(camera.position)>3,"Camera orbits character in true 3D"))
-	animate_character(.13,3.2)
-	results.append(check(abs(left_leg.rotation.x)>.05 and abs(right_leg.rotation.x)>.05,"Walking animation moves both legs"))
-	show_help(true)
-	results.append(check(paused and help_layer.visible,"Help pauses movement"))
-	show_help(false)
-	results.append(check(not paused and not help_layer.visible,"Help closes and resumes movement"))
-	dark = false
-	apply_theme()
-	results.append(check(status.get_theme_color("font_color").r<.6,"Light interface theme"))
-	dark = true
-	apply_theme()
-	results.append(check(status.get_theme_color("font_color").r>.6,"Dark interface theme"))
-	var out = output_directory().path_join("checks-3d.json")
-	var f = FileAccess.open(out,FileAccess.WRITE)
-	f.store_string(JSON.stringify({"checks":results.size(),"passed":results.count(true),"failures":test_errors},"\t"))
-	f.close()
-	print("PENSIONER_3D_TESTS: ",results.count(true)," / ",results.size()," Failures: ",test_errors)
+	var suite = preload("res://checks.gd").new()
+	var report = await suite.run(self)
+	test_errors = report.failures
+	var file = FileAccess.open(output_directory().path_join("checks-3d.json"),FileAccess.WRITE)
+	file.store_string(JSON.stringify(report,"\t"))
+	file.close()
+	print("PENSIONER_3D_TESTS: ",report.passed," / ",report.checks," Failures: ",test_errors)
 	if not smoke_mode: get_tree().quit(0 if test_errors.is_empty() else 1)
 
 func screenshot(path):
@@ -1179,6 +1277,7 @@ func run_smoke():
 	await run_runtime_checks()
 	var output = output_directory()
 	farm = State.new()
+	for key in interiors.doors: interiors.set_door(key,false)
 	action_time = 0
 	water_action = false
 	animate_character(0,0)
@@ -1218,6 +1317,47 @@ func run_smoke():
 	player.position = Vector3(0,.1,3)
 	update_camera(1,true)
 	await screenshot(output.path_join("plot-overview.png"))
+	var views = [
+		["house","hall",Vector2(0,2.7),-.9],
+		["house","kitchen",Vector2(-1.6,2.4),1.1],
+		["house","living",Vector2(-1.7,-1.9),1.1],
+		["house","bedroom",Vector2(1.7,-2.1),-.9],
+		["house","bathroom",Vector2(1.65,.6),-1.0],
+		["house","toilet",Vector2(4.5,.9),0.0],
+		["bath","rest-room",Vector2(.7,2.5),1.0],
+		["bath","shower",Vector2(-2.8,-1.7),0.0],
+		["bath","steam-room",Vector2(1.5,-.4),-.7]
+	]
+	for view in views:
+		player.position = interiors.buildings[view[0]].root.position+Vector3(view[2].x,.1,view[2].y)
+		yaw = view[3]
+		pitch = .7
+		distance = 4.2
+		await get_tree().physics_frame
+		update_camera(1,true)
+		update_interface()
+		await screenshot(output.path_join("interior-"+view[1]+".png"))
+	player.position = Vector3(2,.1,-6.45)
+	farm.can_water = 8
+	farm.can_equipped = true
+	yaw = 0
+	pitch = .39
+	distance = 5.5
+	update_camera(1,true)
+	animate_character(0,0)
+	await screenshot(output.path_join("well-full-can.png"))
+	player.position = Vector3(-6.5,.1,.2)
+	farm.beds[0].growth = 0
+	farm.beds[0].moisture = 25
+	farm.beds[0].water = false
+	begin_pour({"id":"bed","bed":0,"pos":bed_positions[0]})
+	tick_action(1)
+	animate_character(.1,0)
+	update_camera(1,true)
+	update_interface()
+	await get_tree().create_timer(.25).timeout
+	await screenshot(output.path_join("watering-in-progress.png"))
+	cancel_action()
 	show_help(true)
 	await screenshot(output.path_join("help.png"))
 	show_help(false)
@@ -1225,6 +1365,6 @@ func run_smoke():
 	await get_tree().create_timer(.3).timeout
 	await screenshot(output.path_join("small-window.png"))
 	var f = FileAccess.open(output.path_join("smoke-finished.json"),FileAccess.WRITE)
-	f.store_string(JSON.stringify({"success":test_errors.is_empty(),"screenshots":12,"failures":test_errors}))
+	f.store_string(JSON.stringify({"success":test_errors.is_empty(),"screenshots":23,"failures":test_errors}))
 	f.close()
 	get_tree().quit(0 if test_errors.is_empty() else 1)

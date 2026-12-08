@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
-$version = '0.2.0'
+$version = '0.3.0'
 $editor = Join-Path $PSScriptRoot '.tools/godot/Godot_v4.7.2-stable_win64_console.exe'
 $portable = Join-Path $PSScriptRoot "dist/$version/portable"
 $results = Join-Path $PSScriptRoot 'artifacts/3d-build'
@@ -22,7 +22,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Godot project import failed' }
 if ($LASTEXITCODE -ne 0) { throw 'License notices generation failed' }
 & $editor --headless --path godot --export-release 'Windows Desktop' "../dist/$version/portable/PensionerSimulator.exe"
 if ($LASTEXITCODE -ne 0) { throw '3D game export failed' }
-$arguments = '--quit-after 1800 -- --smoke --output "' + $results.Replace('\','/') + '"'
+$arguments = '--quit-after 6000 -- --smoke --output "' + $results.Replace('\','/') + '"'
 $render = Start-Process -FilePath "$portable/PensionerSimulator.exe" -ArgumentList $arguments -WindowStyle Hidden -PassThru -Wait
 if ($render.ExitCode -ne 0) { throw '3D game checks failed' }
 $report = Get-Content "$results/checks-3d.json" -Raw | ConvertFrom-Json
@@ -30,6 +30,9 @@ $smoke = Get-Content "$results/smoke-finished.json" -Raw | ConvertFrom-Json
 if ($report.passed -ne $report.checks -or -not $smoke.success) { throw '3D verification report contains failures' }
 Copy-Item README.md "$portable/README.md" -Force
 Copy-Item "$results/season-0-theme-1.png" "$portable/assets/preview-3d.png" -Force
+Copy-Item "$results/watering-in-progress.png" "$portable/assets/watering.png" -Force
+Copy-Item "$results/interior-bedroom.png" "$portable/assets/bedroom.png" -Force
+Copy-Item "$results/interior-steam-room.png" "$portable/assets/steam-room.png" -Force
 $compiler = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $compiler) { throw 'Install Inno Setup 6 to build the installer' }
 & $compiler installer/setup.iss
