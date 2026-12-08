@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import ssl
 import urllib.request
 import urllib.error
 from pathlib import Path
@@ -15,6 +16,13 @@ ROOT=Path(__file__).resolve().parents[1]
 OWNER='MaksimDenisov31'
 REPO='pensioner-simulator'
 env=dict(os.environ,GIT_TERMINAL_PROMPT='0',GCM_INTERACTIVE='never')
+tls=ssl.create_default_context()
+if hasattr(ssl,'enum_certificates'):
+    # OpenSSL does not retrieve missing intermediate certificates like Windows TLS.
+    # Supply the Windows intermediate store while retaining certificate validation.
+    for certificate,encoding,trust in ssl.enum_certificates('CA'):
+        if encoding=='x509_asn':
+            tls.load_verify_locations(cadata=ssl.DER_cert_to_PEM_cert(certificate))
 
 def main():
     result=subprocess.run(['git','credential','fill'],input='protocol=https\nhost=github.com\n\n',text=True,capture_output=True,env=env)
@@ -27,7 +35,7 @@ def main():
         body=data if raw else (json.dumps(data,ensure_ascii=False).encode() if data is not None else None)
         url=path if path.startswith('https://') else 'https://api.github.com'+path
         req=urllib.request.Request(url,data=body,method=method,headers={'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','Content-Type':'application/octet-stream' if raw else 'application/json','User-Agent':'PensionerSimulator-Release'})
-        with urllib.request.urlopen(req,timeout=120) as response:
+        with urllib.request.urlopen(req,timeout=120,context=tls) as response:
             return json.load(response)
     user=api('/user')
     print('Authenticated GitHub account:',user['login'])
@@ -60,7 +68,7 @@ def main():
     # Verify the installer using the public URL and its complete hash.
     import hashlib
     url=f'https://github.com/{OWNER}/{REPO}/releases/download/v0.1.0/PensionerSimulator-Setup-0.1.0.exe'
-    with urllib.request.urlopen(url,timeout=120) as response: remote=hashlib.sha256(response.read()).hexdigest()
+    with urllib.request.urlopen(url,timeout=120,context=tls) as response: remote=hashlib.sha256(response.read()).hexdigest()
     local=hashlib.sha256((ROOT/'dist'/'PensionerSimulator-Setup-0.1.0.exe').read_bytes()).hexdigest()
     if local!=remote: raise RuntimeError('Published installer checksum differs')
     print('Public installer download verified; SHA256:',remote)
