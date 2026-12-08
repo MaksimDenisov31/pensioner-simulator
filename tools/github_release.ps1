@@ -44,7 +44,7 @@ try {
         if ($release.assets.name -notcontains $name) {
             # Pipe authorization to curl's in-memory configuration, never to its command line.
             $curlConfig = 'header = "Authorization: Bearer ' + $credential['password'] + '"' + "`n" + 'header = "Accept: application/vnd.github+json"' + "`n" + 'header = "Content-Type: application/octet-stream"' + "`n" + 'header = "User-Agent: PensionerSimulator-Release"'
-            $uploadResponse = $curlConfig | curl.exe --config - --silent --show-error --fail --connect-timeout 15 --max-time 600 --request POST --data-binary "@dist/$name" "$($upload)?name=$name"
+            $uploadResponse = $curlConfig | curl.exe --config - --show-error --fail --header 'Expect:' --connect-timeout 15 --max-time 300 --request POST --data-binary "@dist/$name" "$($upload)?name=$name" 2> artifacts/upload-progress.txt
             $curlConfig = $null
             if ($LASTEXITCODE -ne 0) { throw "Upload failed for $name; curl exit $LASTEXITCODE" }
             $uploadedAsset = ($uploadResponse -join "`n") | ConvertFrom-Json
